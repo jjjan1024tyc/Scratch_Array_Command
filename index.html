@@ -866,13 +866,20 @@ function initAccount() {
     .getUserEmail();
 }
 
-function syncScores() {
-  if (!hasServer || !userEmail) return;
-  const data = {
+let lastSent = "";   // 上次上傳的成績內容，用來判斷有沒有新成績還沒上傳
+
+function scoreData() {
+  return {
     total: totalScore(),
     solved: solved.filter(Boolean).length,
     scores: QUESTIONS.map((_, k) => (solved[k] ? scoreOf(k) : "")),
   };
+}
+
+function syncScores() {
+  if (!hasServer || !userEmail) return;
+  const data = scoreData();
+  lastSent = JSON.stringify(data);
   setSyncStatus("☁️ 成績上傳中…");
   google.script.run
     .withSuccessHandler(() => setSyncStatus(`☁️ 已上傳：完成 ${data.solved} 題，${data.total} 分`, "ok"))
@@ -880,6 +887,17 @@ function syncScores() {
       setSyncStatus("⚠️ 上傳失敗：" + (err && err.message ? err.message : "請檢查網路"), "bad"))
     .saveScores(data);
 }
+
+/* 學生關閉網頁或切到別的分頁時，如果有還沒上傳的成績，就補傳一次 */
+function syncIfChanged() {
+  const data = scoreData();
+  if (data.solved === 0 || JSON.stringify(data) === lastSent) return;
+  syncScores();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") syncIfChanged();
+});
+window.addEventListener("pagehide", syncIfChanged);
 const penaltyNote = () => solved[qi] ? "" :
   `（答錯扣 1 分，這題目前最多可得 ${maxNow(qi)} 分）`;
 

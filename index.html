@@ -824,12 +824,14 @@ function checkAnswerBlock(q, op, args) {
 function markWrong() {
   if (!solved[qi]) wrong[qi]++;
   renderPoints();
+  saveProgress();
 }
 function markSolved() {
   const first = !solved[qi];
   if (first) solved[qi] = true;
   renderProgress();
   renderPoints();
+  saveProgress();
   const count = solved.filter(Boolean).length;
   if (first && count % UPLOAD_EVERY === 0) syncScores();     // 每完成 5 題上傳一次
 }
@@ -847,13 +849,47 @@ function setSyncStatus(text, cls) {
   el.className = cls || "";
 }
 
+/* ================= 保存作答進度（存在這台電腦的瀏覽器裡） =================
+   關掉網頁再打開，會接著上次的進度。用 Apps Script 開啟時，進度依帳號分開存，
+   所以電腦教室共用電腦也不會看到別人的進度。 */
+const SAVE_PREFIX = "scratch-list-lab:v1:";
+let saveKey = null;      // 還沒決定存哪裡之前（等帳號中）先不存
+
+function saveProgress() {
+  if (!saveKey) return;
+  try {
+    localStorage.setItem(saveKey, JSON.stringify({
+      qi, part2, solved, wrong, runs, hintUsed,
+      finished: $("finish").style.display === "block",
+    }));
+  } catch (e) { /* 瀏覽器不允許儲存（例如無痕模式），就不保存 */ }
+}
+
+function restoreProgress(key) {
+  saveKey = key;
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(key)); } catch (e) {}
+  const n = QUESTIONS.length;
+  const ok = s && [s.solved, s.wrong, s.runs, s.hintUsed].every((a) => Array.isArray(a) && a.length === n);
+  if (!ok || !s.solved.some(Boolean)) { saveProgress(); return; }
+  solved = s.solved.map(Boolean);
+  wrong = s.wrong.map((v) => Number(v) || 0);
+  runs = s.runs.map((v) => Number(v) || 0);
+  hintUsed = s.hintUsed.map(Boolean);
+  part2 = !!s.part2 && part1Done();
+  if (s.finished) { showFinish(); return; }
+  const k = Number.isInteger(s.qi) && canOpen(s.qi) ? s.qi : (part2 ? PART1 : 0);
+  loadQuestion(k);
+}
+
 function initAccount() {
-  if (!hasServer) return;
+  if (!hasServer) { restoreProgress(SAVE_PREFIX + "local"); return; }
   $("account").style.display = "block";
   setSyncStatus("讀取帳號中…");
   google.script.run
     .withSuccessHandler((email) => {
       userEmail = email;
+      restoreProgress(SAVE_PREFIX + (email || "local"));
       if (email) {
         $("accountEmail").textContent = "👤 " + email;
         setSyncStatus(`每完成 ${UPLOAD_EVERY} 題，成績會自動上傳`);
@@ -862,7 +898,10 @@ function initAccount() {
         setSyncStatus("成績不會上傳，請改用學校帳號登入", "warn");
       }
     })
-    .withFailureHandler(() => setSyncStatus("⚠️ 無法連線，成績不會上傳", "warn"))
+    .withFailureHandler(() => {
+      restoreProgress(SAVE_PREFIX + "local");
+      setSyncStatus("⚠️ 無法連線，成績不會上傳", "warn");
+    })
     .getUserEmail();
 }
 
@@ -1052,6 +1091,7 @@ function loadQuestion(i) {
   clearAnswer();
   renderProgress();
   renderPoints();
+  saveProgress();
 }
 
 function renderPoints() {
@@ -1118,6 +1158,7 @@ function showFinish() {
   $("game").style.display = "none";
   $("finish").style.display = "block";
   window.scrollTo(0, 0);
+  saveProgress();
   syncScores();                                              // 結束時再上傳一次最後成績
   $("finalScore").textContent = totalScore();
   $("finalMax").textContent = MAX_SCORE;
@@ -1152,6 +1193,7 @@ $("hintBtn").onclick = () => {
   if (opening && !solved[qi] && !hintUsed[qi]) {
     hintUsed[qi] = true;
     renderPoints();
+    saveProgress();
   }
   h.style.display = opening ? "block" : "none";
 };
